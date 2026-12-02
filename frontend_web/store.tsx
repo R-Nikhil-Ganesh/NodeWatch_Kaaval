@@ -32,6 +32,7 @@ interface AppState {
     linkedEvidenceIds?: string[];
     visibility?: EvidenceVisibility;
   }) => Promise<{ ok: boolean; message?: string }>;
+  addLiftingVideo: (evidenceId: string, video: File) => Promise<{ ok: boolean; message?: string }>;
   addLog: (log: Omit<AccessLog, 'id' | 'timestamp'>) => void;
   addDocument: (doc: LegalDocument) => void;
   updateCaseStatus: (caseId: string, status: CaseStatus) => void;
@@ -104,6 +105,8 @@ const mapDbEvidenceToEvidence = (row: any): Evidence => ({
   sourceHash: row.source_hash || row.sourceHash || undefined,
   liftingVideo: row.lifting_video_url || row.liftingVideo || undefined,
   liftingVideoHash: row.lifting_video_hash || row.liftingVideoHash || undefined,
+  liftingVideoUrl: row.liftingVideoUri || undefined,
+  classificationReason: row.classificationReason || undefined,
   section63Certificate: row.section63Certificate || row.section63_cert_ref || undefined,
   section63CertId: row.section63_cert_id || row.section63CertId || undefined,
   fileUrl: row.uri || row.file_url || row.fileUrl || undefined,
@@ -420,6 +423,36 @@ export const StoreProvider = ({ children }: { children?: ReactNode }) => {
     }
   };
 
+  // Forensics-only: attaches the lifting video to existing evidence (making it PRIMARY when
+  // a source hash is on record). Sends the login JWT so the server can enforce the role.
+  const addLiftingVideo: AppState['addLiftingVideo'] = async (evidenceId, video) => {
+    const form = new FormData();
+    form.append('liftingVideo', video);
+    try {
+      const token = localStorage.getItem('kaaval_web_token');
+      const res = await fetch(`${API_BASE}/api/evidence/${encodeURIComponent(evidenceId)}/lifting-video`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, message: body.message || `Upload failed (${res.status})` };
+      const m = mapDbEvidenceToEvidence(body);
+      setEvidence(prev => prev.map(e => e.evidenceId === evidenceId ? {
+        ...e,
+        classification: m.classification,
+        liftingVideo: m.liftingVideo,
+        liftingVideoHash: m.liftingVideoHash,
+        liftingVideoUrl: m.liftingVideoUrl,
+        classificationReason: m.classificationReason,
+      } : e));
+      loadData();
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, message: err?.message || 'Unable to reach the server.' };
+    }
+  };
+
   const addDocument = (doc: LegalDocument) => {
     setDocuments(prev => [doc, ...prev]);
 
@@ -663,6 +696,7 @@ export const StoreProvider = ({ children }: { children?: ReactNode }) => {
       addCase,
       addEvidence,
       uploadEvidenceFile,
+      addLiftingVideo,
       addLog,
       addDocument,
       updateCaseStatus,

@@ -42,6 +42,11 @@ async function main() {
     const immediateCaseSql = fs.readFileSync(path.join(__dirname, 'immediate_case_extension.sql'), 'utf8');
     await client.query(immediateCaseSql);
     console.log('Immediate case extension applied.');
+
+    console.log('Applying AI document intelligence extension...');
+    const aiSql = fs.readFileSync(path.join(__dirname, 'ai_extension.sql'), 'utf8');
+    await client.query(aiSql);
+    console.log('AI document intelligence extension applied.');
   } finally {
     await client.end();
   }

@@ -5,10 +5,12 @@ import { Badge, Button, Card, Drawer, EmptyState, Select } from '../../component
 import { CustodyTrail } from '../../components/case/CustodyTrail';
 import { EditCaseFileModal } from '../../components/case/EditCaseFileModal';
 import { UploadCaseFileModal } from '../../components/case/UploadCaseFileModal';
+import { AskCasePanel } from '../../components/case/AskCasePanel';
+import { AiSuggestions } from '../../components/case/AiSuggestions';
 import { fetchCaseFiles } from '../../services/api';
 import { useAsync } from '../../hooks/useAsync';
 import { useAuth } from '../../context/AuthContext';
-import { CaseFile, CaseFileType, LegalDesignation } from '../../types';
+import { AiEntities, CaseFile, CaseFileType, LegalDesignation } from '../../types';
 import { formatDate, formatFileSize } from '../../utils/format';
 
 const TYPE_ICON: Record<CaseFileType, LucideIcon> = {
@@ -43,6 +45,19 @@ export const CaseFilesPage = () => {
   const handleFileSaved = (updated: CaseFile) => {
     setOverrides((o) => ({ ...o, [updated.fileId]: updated }));
     setSelected(updated);
+  };
+
+  const handleEntitiesConfirmed = (fileId: string, aiEntities: AiEntities) => {
+    const base = (files || []).find((f) => f.fileId === fileId);
+    if (!base) return;
+    const updated = { ...base, aiEntities };
+    setOverrides((o) => ({ ...o, [fileId]: updated }));
+    setSelected(updated);
+  };
+
+  const openDocumentById = (documentId: string) => {
+    const f = (files || []).find((x) => x.fileId === documentId);
+    if (f) setSelected(f);
   };
 
   const handleFileUploaded = (uploaded: CaseFile) => {
@@ -141,6 +156,8 @@ export const CaseFilesPage = () => {
         </div>
       </div>
 
+      <AskCasePanel caseId={courtCase.caseId} onOpenDocument={openDocumentById} />
+
       {isRegistrar && (
         <UploadCaseFileModal
           open={uploadOpen}
@@ -204,6 +221,8 @@ export const CaseFilesPage = () => {
             </div>
 
             {renderPreview(selected)}
+
+            <AiSuggestions file={selected} canConfirm={isRegistrar} onConfirmed={handleEntitiesConfirmed} />
 
             <div>
               <p className="text-xs font-medium text-ink-500 uppercase tracking-wide mb-1.5">Summary</p>

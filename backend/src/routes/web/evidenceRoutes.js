@@ -1,10 +1,13 @@
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
+import crypto from 'crypto';
 import { query, getClient } from '../../db/index.js';
 import { storageService } from '../../services/storageService.js';
 import { auditService } from '../../services/auditService.js';
 import { hashingService } from '../../services/hashingService.js';
+import { requireAuth, requireRole } from '../../middleware/auth.js';
+import { classificationReason, isAcceptableVideo, resolveClassification } from '../../services/classification.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
@@ -51,9 +54,19 @@ router.get('/', async (req, res) => {
           const key = ev.file_url.replace('minio://', '');
           presignedUrl = await storageService.getPresignedUrl(key).catch(() => ev.file_url);
         }
+        const liftingVideoUri = ev.lifting_video_url?.startsWith('minio://')
+          ? await storageService.getPresignedUrl(ev.lifting_video_url.replace('minio://', '')).catch(() => null)
+          : null;
         return {
           ...ev,
           uri: presignedUrl,
+          liftingVideoUri,
+          classificationReason: classificationReason({
+            classification: ev.classification,
+            sourceHash: ev.source_hash,
+            liftingVideoUrl: ev.lifting_video_url,
+            section63CertId: ev.section63_cert_id,
+          }),
           visibility: {
             isRestricted: ev.is_restricted || false,
             allowedRoles: ev.allowed_roles || [],
@@ -392,6 +405,79 @@ router.post('/upload', upload.fields([{ name: 'file', maxCount: 1 }, { name: 'li
   } catch (err) {
     console.error('[WebEvidenceUpload Error]', err);
     res.status(500).json({ message: err.message || 'Server error' });
+  }
+});
+
+// POST /api/web/evidence/:id/lifting-video — a Forensics officer attaches the
+// lifting video to evidence that was filed without one. With a source hash on
+// record that makes the evidence PRIMARY. The role is read from the JWT (not the
+// request body), an existing video is never replaced, and the change is audited.
+router.post('/:id/lifting-video', requireAuth, requireRole('FORENSICS'), upload.single('liftingVideo'), async (req, res) => {
+  let videoKey = null;
+  try {
+    const { id } = req.params;
+    const video = req.file;
+    if (!video) return res.status(400).json({ message: 'A lifting video file is required' });
+    if (!isAcceptableVideo(video)) {
+      return res.status(400).json({ message: 'The lifting video must be a video file (mp4, mov, webm, mkv or avi)' });
+    }
+
+    const { rows: found } = await query(
+      `SELECT * FROM evidence WHERE evidence_id = $1 AND is_deleted = FALSE`, [id]
+    );
+    if (!found.length) return res.status(404).json({ message: 'Evidence not found' });
+    const ev = found[0];
+    if (ev.lifting_video_url) {
+      return res.status(409).json({ message: 'This evidence already has a lifting video; it cannot be replaced' });
+    }
+    if (ev.integrity_status === 'COMPROMISED') {
+      return res.status(409).json({ message: 'Compromised evidence cannot be reclassified' });
+    }
+
+    const ext = path.extname(video.originalname) || '.mp4';
+    // Unique per attempt so a losing concurrent request can only ever delete its own object.
+    videoKey = `cases/${ev.case_id}/${id}_lifting_${crypto.randomBytes(4).toString('hex')}${ext}`;
+    const videoHash = hashingService.computeBufferHash(video.buffer);
+    await storageService.uploadFile({ key: videoKey, buffer: video.buffer, mimeType: video.mimetype, metadata: { caseId: ev.case_id, evidenceId: id } });
+
+    const newClass = resolveClassification({ sourceHash: ev.source_hash, liftingVideo: true, fallback: ev.classification });
+    // "AND lifting_video_url IS NULL" makes two simultaneous attachments safe: only one wins.
+    const { rows } = await query(
+      `UPDATE evidence SET lifting_video_url = $2, lifting_video_hash = $3, classification = $4::evidence_classification,
+              updated_at = NOW(), version = version + 1
+       WHERE evidence_id = $1 AND lifting_video_url IS NULL
+       RETURNING *`,
+      [id, `minio://${videoKey}`, videoHash, newClass]
+    );
+    if (!rows.length) {
+      await storageService.deleteFile(videoKey).catch(() => {});
+      return res.status(409).json({ message: 'This evidence already has a lifting video; it cannot be replaced' });
+    }
+    const saved = rows[0];
+
+    await auditService.log({
+      caseId: saved.case_id, evidenceId: id, userId: req.auth.userId, userRole: req.auth.role,
+      action: 'ADD_LIFTING_VIDEO', source: 'WEB',
+      details: {
+        fileName: video.originalname, fileType: 'VIDEO', hash: videoHash,
+        title: `Classification ${ev.classification} -> ${saved.classification}`,
+      },
+    });
+
+    res.json({
+      ...saved,
+      evidenceId: saved.evidence_id,
+      caseId: saved.case_id,
+      liftingVideoUri: await storageService.getPresignedUrl(videoKey).catch(() => null),
+      classificationReason: classificationReason({
+        classification: saved.classification, sourceHash: saved.source_hash,
+        liftingVideoUrl: saved.lifting_video_url, section63CertId: saved.section63_cert_id,
+      }),
+    });
+  } catch (err) {
+    if (videoKey) await storageService.deleteFile(videoKey).catch(() => {});
+    console.error('[Lifting Video Error]', err);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 

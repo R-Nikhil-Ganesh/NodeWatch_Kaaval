@@ -19,6 +19,15 @@ export function requireAuth(req, res, next) {
   }
 }
 
+// Must run after requireAuth. Restricts a route to the given roles
+// (e.g. requireRole('FORENSICS')); the role comes from the signed JWT, never the request body.
+export const requireRole = (...roles) => (req, res, next) => {
+  if (!roles.includes(req.auth?.role)) {
+    return res.status(403).json({ message: `Only ${roles.join(' / ')} users can do this` });
+  }
+  next();
+};
+
 // Must run after requireAuth. Restricts to LEGAL-role users carrying the
 // Registrar designation — the only legal-portal user meant to modify case
 // content rather than just view it.

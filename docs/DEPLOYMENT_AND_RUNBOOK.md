@@ -160,3 +160,20 @@ node test_e2e.js
 | `forensic1` | `password123` | `FORENSICS` | `Org2MSP` | Senior Scientific Officer |
 | `forensic2` | `password123` | `FORENSICS` | `Org2MSP` | Scientific Assistant |
 | `legal1` | `password123` | `LEGAL` | `CourtMSP` | Public Prosecutor |
+
+## Changing networks (new Wi-Fi, hotspot)
+
+Nothing is configured with an IP address, so a new network needs **no file edits**:
+
+- **Phone file links:** the backend looks up the PC's current LAN IP each time it makes a link (`backend/src/services/lanAddress.js`) and points it at MinIO's all-interfaces port (`MINIO_LAN_PORT`, default 9002). `GET /health` shows what it is using right now under `phoneAccess`.
+- **Mobile app:** with `EXPO_PUBLIC_API_BASE_URL` unset (the default in `frontend_mobile/.env`), the app derives the backend address from the Expo dev server, which is the PC's current IP.
+- **Web portal on the PC:** uses `localhost`, unaffected.
+- **Postgres, Ollama, Fabric:** all `localhost`, unaffected.
+
+After joining the new network: put the phone on the **same Wi-Fi**, restart Expo with `cd frontend_mobile && npx expo start -c` (a fresh scan or reload picks up the new address), and reload the app. The backend needs no restart.
+
+If the phone cannot reach the PC:
+
+1. Open `http://<PC-IP>:4000/health` in the phone's browser. If that fails the network is blocking phone-to-PC traffic (common on college/hotel/office Wi-Fi: "client isolation"). Use your phone's hotspot, or `npx expo start --tunnel` plus an `EXPO_PUBLIC_API_BASE_URL` pointing at a tunnel to port 4000.
+2. Windows firewall: new networks start as **Public**. Node.js and Docker Desktop already have Public-profile allow rules on this PC; if you reinstall or use another PC, allow inbound TCP 4000, 8081 and 9002.
+3. Evidence photos load but videos/thumbnails do not: check that `GET /health` reports a `minioEndpoint` on your current IP and port 9002.

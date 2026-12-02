@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector build of Postgres 16 (semantic search). NOTE: it is Debian-based, the old
+    # image was Alpine; an existing postgres_data volume should be REINDEXed once
+    # (REINDEX DATABASE kaaval_db) because the C library's collation differs.
+    # Set POSTGRES_IMAGE=postgres:16-alpine to opt out (semantic search then stays off).
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
     container_name: kaaval-postgres
     restart: unless-stopped
     environment:
@@ -28,11 +32,11 @@ services:
     ports:
       - "127.0.0.5:${MINIO_PORT:-9000}:9000"
       - "127.0.0.5:${MINIO_CONSOLE_PORT:-9001}:9001"
-      # Also published on the LAN IP so phones on the same Wi-Fi can load
-      # presigned evidence URLs (127.0.0.5 above is loopback-only, unreachable
-      # from other devices). Update MINIO_LAN_IP whenever this machine's Wi-Fi
-      # IP changes (see frontend_mobile/.env, which needs the same update).
-      - "${MINIO_LAN_IP:-192.168.1.2}:${MINIO_PORT:-9000}:9000"
+      # Also published on ALL interfaces (a different port: Docker won't bind the same
+      # port on 127.0.0.5 and on every interface) so phones on the Wi-Fi can load
+      # presigned evidence URLs. No IP address is configured: the backend detects the
+      # machine's current LAN IP itself, so switching networks needs no edits here.
+      - "${MINIO_LAN_PORT:-9002}:9000"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -58,6 +62,35 @@ services:
       echo 'Bucket ${MINIO_BUCKET:-evidence-vault} created and set to private'
       "
 
+  # Local models for document OCR / search / Q&A. Opt-in:  docker compose --profile ai up -d
+  # Skip this if Ollama already runs on the host (port 11434) and point OLLAMA_URL at it.
+  ollama:
+    profiles: ["ai"]
+    image: ollama/ollama:latest
+    container_name: kaaval-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  ollama-init:
+    profiles: ["ai"]
+    image: ollama/ollama:latest
+    container_name: kaaval-ollama-init
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: >
+      /bin/sh -c "
+      until ollama list >/dev/null 2>&1; do sleep 2; done;
+      ollama pull ${LLM_MODEL:-gemma4:e4b} &&
+      ollama pull ${EMBED_MODEL:-nomic-embed-text} &&
+      echo 'AI models ready'
+      "
+
 volumes:
   postgres_data:
   minio_data:
+  ollama_data:

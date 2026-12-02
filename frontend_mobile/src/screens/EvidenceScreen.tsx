@@ -235,7 +235,12 @@ export default function EvidenceScreen({ route, navigation }: Props) {
     try {
       // Ensure a file path readable by the backend (handles content:// or ph:// URIs)
       const extension = (asset.fileName && asset.fileName.split('.').pop()) || 'jpg';
-      const tempUri = `${FileSystem.cacheDirectory}upload_${Date.now()}.${extension}`;
+      // Keep the captured file in permanent app storage (documentDirectory), NOT
+      // the cache: Android can evict cache files when storage runs low, which
+      // would make an offline-captured photo impossible to upload later.
+      const evidenceDir = `${FileSystem.documentDirectory}evidence_files/`;
+      await FileSystem.makeDirectoryAsync(evidenceDir, { intermediates: true }).catch(() => {});
+      const tempUri = `${evidenceDir}upload_${Date.now()}.${extension}`;
       await FileSystem.copyAsync({ from: asset.uri, to: tempUri });
 
       // Compute actual source SHA-256 hash at capture edge, over the raw file

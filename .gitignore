@@ -58,3 +58,6 @@ temp/
 chaincode/evidence/go/vendor
 
 fabric-samples/
+
+# local database backups
+/kaaval_backup*.dump

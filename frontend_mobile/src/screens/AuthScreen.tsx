@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { Keyboard, Platform, ScrollViewInstance, View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
@@ -10,6 +10,8 @@ import ScreenWrapper from '../components/ScreenWrapper';
 import { COLORS, SIZES } from '../constants/theme';
 import { upsertLocalUser, getLocalUser } from '../db/index';
 import { API_BASE_URL as API_BASE } from '../services/api';
+
+import { saveOfflineCredential, verifyOfflineCredential } from '../utils/offlineCredentials';
 
 const JWT_STORE_KEY = 'kaaval_jwt_v1';
 
@@ -25,6 +27,22 @@ export default function AuthScreen({ navigation }: { navigation: AuthScreenProp 
   const [email, setEmail]       = useState('');
   const [password, setPassword] = useState('');
   const [otp, setOtp]           = useState('');
+
+  // Edge-to-edge Android doesn't resize the window for the keyboard and
+  // KeyboardAvoidingView proved unreliable, so lift the form manually: pad the
+  // scroll content by the keyboard height and scroll the card into view.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const [kbHeight, setKbHeight] = useState(0);
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvt, (e) => {
+      setKbHeight(e.endCoordinates.height);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+    });
+    const hide = Keyboard.addListener(hideEvt, () => setKbHeight(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   const [tempUser, setTempUser] = useState<User | null>(null);
   const [tempToken, setTempToken] = useState<string | null>(null);
@@ -107,6 +125,14 @@ export default function AuthScreen({ navigation }: { navigation: AuthScreenProp 
         badge_number: badgeNum,
       });
 
+      // Remember a salted hash of the password so the officer can log in again
+      // offline after logging out (logout deletes the JWT on purpose).
+      try {
+        await saveOfflineCredential(email, password, userId);
+      } catch (credErr) {
+        console.warn('[AuthScreen] Could not store offline credential:', (credErr as Error).message);
+      }
+
       // Map to the shape the rest of the app expects
       const mappedUser: User = {
         id:          userId,
@@ -123,40 +149,44 @@ export default function AuthScreen({ navigation }: { navigation: AuthScreenProp 
       // All roles require biometrics, then OTP
       setPhase(2);
     } catch (e: any) {
-      // Network unavailable — check if we have a cached offline profile
-      const storedToken = await SecureStore.getItemAsync(JWT_STORE_KEY).catch(() => null);
-      if (storedToken) {
-        Alert.alert(
-          'Offline Mode',
-          'Cannot reach server. Your previous session will be used to log you in.',
-          [{ text: 'Continue Offline', onPress: () => tryOfflineLogin(storedToken) }]
-        );
-      } else {
-        Alert.alert('No Connection', 'Could not connect to server and no offline session found.');
-      }
+      // Network unavailable — verify against the credential cached at last online login
+      await handleOfflineLogin();
     } finally {
       setLoading(false);
     }
   };
 
-  const tryOfflineLogin = async (storedToken: string) => {
+  const handleOfflineLogin = async () => {
     try {
-      const payload   = JSON.parse(atob(storedToken.split('.')[1]));
-      const localUser = await getLocalUser(payload.userId);
+      const check = await verifyOfflineCredential(email, password);
+      if (check.status === 'no_credential') {
+        Alert.alert(
+          'No Connection',
+          'Could not reach the server, and this device has no saved login for this email. Connect to the internet and log in once to enable offline login.'
+        );
+        return;
+      }
+      if (check.status === 'wrong_password') {
+        Alert.alert('Access Denied', 'Invalid credentials');
+        return;
+      }
+      const localUser = await getLocalUser(check.userId);
       if (!localUser) {
         Alert.alert('Error', 'No local user profile found. Please connect to the internet to log in.');
         return;
       }
-      const mappedUser: User = {
+      setTempUser({
         id:          localUser.user_id,
         name:        localUser.name,
         role:        localUser.role.toLowerCase() as any,
         email:       localUser.username,
         designation: localUser.designation,
-      };
-      setUser(mappedUser);
-      navigation.replace('Dashboard');
-    } catch (e) {
+      });
+      setTempToken(null);
+      Alert.alert('Offline Mode', 'Cannot reach the server. Continuing with your saved login on this device.', [
+        { text: 'Continue', onPress: () => setPhase(2) },
+      ]);
+    } catch (err) {
       Alert.alert('Error', 'Offline login failed. Please connect to the server.');
     }
   };
@@ -269,8 +299,13 @@ export default function AuthScreen({ navigation }: { navigation: AuthScreenProp 
   );
 
   return (
-    <ScreenWrapper>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+    <ScreenWrapper avoidKeyboard={false}>
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={[styles.scrollContent, kbHeight > 0 && { justifyContent: 'flex-start', paddingTop: 20, paddingBottom: kbHeight + 24 }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.headerContainer}>
           <Text style={styles.title}>NodeWatch</Text>
           <Text style={styles.subtitle}>Tamper-Proof Digital Evidence</Text>

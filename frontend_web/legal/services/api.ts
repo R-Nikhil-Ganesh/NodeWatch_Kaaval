@@ -5,6 +5,9 @@ import {
   CaseFileType,
   CaseOutcome,
   CaseParty,
+  AiAnswer,
+  AiEntities,
+  AiEntityLists,
   CaseStage,
   CaseType,
   CourtCase,
@@ -386,6 +389,9 @@ const mapCaseFile = (row: any): CaseFile => {
     custodyTrail: singleCustodyEvent('Filed in Court', row.created_at, uploadedBy, uploadedByRole, 'Court Registry', ''),
     summary: row.description || '',
     fileUrl: row.uri || undefined,
+    aiStatus: row.ai_status || 'NONE',
+    ocrUsed: !!row.ocr_used,
+    aiEntities: row.ai_entities || undefined,
   };
 };
 
@@ -476,6 +482,7 @@ const mapEvidence = (row: any, realTrail: CustodyEvent[] | null): EvidenceItem =
     collectedByDesignation,
     collectedAt,
     classification: row.classification,
+    classificationReason: row.classificationReason?.summary,
     sha256Hash: row.fileHash || row.file_hash || '',
     ledgerTxId: row.blockchainTxId || row.blockchain_tx_id || 'Pending anchor',
     ledgerBlockRef: row.ledger_block_ref || 'Pending anchor',
@@ -535,8 +542,8 @@ export async function fetchAuditLogs(caseId: string): Promise<AuditLogEntry[]> {
 
 // ---------------------------------------------------------------------------
 // Search — natural-language query across cases, filed documents and evidence.
-// Backed by Postgres full-text search (websearch_to_tsquery), not a semantic
-// model — see backend/src/routes/legal/searchRoutes.js for why.
+// Hybrid: Postgres full-text fused with local-model semantic matches when the AI
+// service is available — see backend/src/routes/legal/searchRoutes.js.
 // ---------------------------------------------------------------------------
 
 export interface SearchResult {
@@ -552,4 +559,28 @@ export interface SearchResult {
 export async function searchRequest(q: string): Promise<SearchResult[]> {
   if (q.trim().length < 2) return [];
   return request<SearchResult[]>(`/api/legal/search?q=${encodeURIComponent(q)}`);
+}
+
+
+// ---------------------------------------------------------------------------
+// Local AI — case Q&A with citations and AI-suggested document details.
+// All of it is advisory; the portal works fully without it.
+// ---------------------------------------------------------------------------
+
+export async function aiStatusRequest(): Promise<{ enabled: boolean; available: boolean }> {
+  return request(`/api/legal/ai/status`);
+}
+
+export async function askCaseRequest(caseId: string, question: string): Promise<AiAnswer> {
+  return request<AiAnswer>(`/api/legal/ai/ask`, {
+    method: 'POST',
+    body: JSON.stringify({ caseId, question }),
+  });
+}
+
+export async function confirmEntitiesRequest(fileId: string, entities: AiEntityLists): Promise<AiEntities> {
+  return request<AiEntities>(`/api/legal/ai/documents/${encodeURIComponent(fileId)}/entities`, {
+    method: 'PUT',
+    body: JSON.stringify({ entities }),
+  });
 }

@@ -30,6 +30,13 @@ const MAX_ATTEMPTS = 5;
 let _isSyncing = false;
 let _isSyncingEvidence = false;
 
+// Retry schedule for evidence uploads that failed on a (probably flaky) network
+// right after reconnecting. Without this, a failed upload only retried on the
+// next network-change / app-foreground event, which could be minutes away.
+const EVIDENCE_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000, 120000];
+let _evidenceRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let _evidenceRetryStep = 0;
+
 /** Push all pending mutations to the central API */
 export async function flushSyncQueue(token?: string): Promise<void> {
   if (_isSyncing) return;   // prevent concurrent runs
@@ -109,7 +116,11 @@ export async function flushPendingEvidenceUploads(): Promise<void> {
 
   try {
     const pending = await getPendingEvidenceUploads();
-    if (!pending.length) return;
+    if (!pending.length) {
+      _evidenceRetryStep = 0;
+      return;
+    }
+    let networkFailures = 0;
 
     for (const ev of pending) {
       try {
@@ -136,14 +147,32 @@ export async function flushPendingEvidenceUploads(): Promise<void> {
         // cap, or a few flaky reconnects would permanently strand the evidence.
         if (err?.status || err?.code === 'LOCAL_FILE_MISSING') {
           await markEvidenceUploadRetryFailed(ev.evidence_id);
+        } else {
+          networkFailures++;
         }
       }
+    }
+
+    if (networkFailures > 0) {
+      scheduleEvidenceRetry();
+    } else {
+      _evidenceRetryStep = 0;
     }
   } catch (err: any) {
     console.warn('[sync] flushPendingEvidenceUploads error:', err.message);
   } finally {
     _isSyncingEvidence = false;
   }
+}
+
+/** Re-run the evidence flush after a growing delay (5s, 15s, 30s, 60s, 120s). */
+function scheduleEvidenceRetry(): void {
+  if (_evidenceRetryTimer || _evidenceRetryStep >= EVIDENCE_RETRY_DELAYS_MS.length) return;
+  const delay = EVIDENCE_RETRY_DELAYS_MS[_evidenceRetryStep++];
+  _evidenceRetryTimer = setTimeout(() => {
+    _evidenceRetryTimer = null;
+    flushPendingEvidenceUploads();
+  }, delay);
 }
 
 /**
@@ -158,6 +187,7 @@ export function registerSyncListeners(getToken: () => string | null): () => void
   // Cases must sync before evidence — the upload endpoint 404s if its
   // case_id doesn't exist on the server yet.
   const flushAll = (token?: string) => {
+    _evidenceRetryStep = 0;   // a real reconnect/foreground event restarts the backoff
     flushSyncQueue(token).then(() => flushPendingEvidenceUploads());
   };
 
@@ -181,5 +211,9 @@ export function registerSyncListeners(getToken: () => string | null): () => void
   return () => {
     appStateSubscription.remove();
     unsubscribeNetInfo();
+    if (_evidenceRetryTimer) {
+      clearTimeout(_evidenceRetryTimer);
+      _evidenceRetryTimer = null;
+    }
   };
 }

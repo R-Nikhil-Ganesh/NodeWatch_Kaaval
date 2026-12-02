@@ -29,6 +29,17 @@ Status legend used in the tables: **A** = automated (a command you run), **M** =
 | A4 | `cd frontend_mobile && npx expo-doctor` | Config/dependency sanity. **Known pre-existing:** Expo patch-version mismatches | No |
 | A5 | `cd backend && npm run test:mobile` | **Mobile upload suite** (`backend/tests/mobile_upload.test.js`, 12 tests): hashing, idempotent retry, concurrent-upload race, cross-case id clash, extension/MIME, status codes, case dedupe, sync push, list shape | Yes |
 | A6 | `cd backend && npm test` | Legacy end-to-end suite (`test_e2e.js`): health, auth, case, upload, forensics, Section 63, sync, Fabric transfer | Yes (+ Fabric for some steps) |
+| A7 | `cd backend && npm run test:ai` | **AI pipeline unit suite** (`backend/tests/ai/ai_pipeline.test.js`, 26 tests): chunking, rank fusion, entity sanitising, grounded-answer prompt + citation parsing, Ollama client (mocked fetch: errors, dimension check, thinking off, OCR payload), OCR routing | No |
+| A8 | `cd backend && API_BASE=http://127.0.0.1:4000 npm run test:ai:api` | **AI API suite** (`backend/tests/ai/ai_api.test.js`, 11 tests): auth, ask validation/scoping (404 for non-court cases), no 500 when Ollama/pgvector are missing, search still finds filed text, Registrar-only entity confirmation, audit trail. Passes with or without Ollama. Run after `npm run db:migrate` and a backend restart | Yes |
+| A9 | `cd frontend_web && npx tsc --noEmit -p .` | Web portal (incl. `legal/`) type-checks | No |
+| A10 | `cd backend && AI_FULL=1 API_BASE=http://127.0.0.1:4000 npm run test:ai:full` | **AI full-stack suite** (`backend/tests/ai/ai_semantic.test.js`, 4 tests) with REAL Ollama + pgvector: meaning-based search ("knife" finds "blade"), cited Q&A, refusal of facts from other cases, no cross-case citations. Skipped without `AI_FULL=1`; takes ~1 min the first time (model load) | Yes + Ollama + pgvector |
+| A11 | `cd backend && npm run test:evidence:unit` | **Classification logic** (`backend/tests/evidence/classification.test.js`, 8 tests): PRIMARY needs source hash AND lifting video, the "why secondary" explanations, video file-type check | No |
+| A12 | `cd backend && API_BASE=http://127.0.0.1:4000 npm run test:evidence` | **Lifting-video API suite** (`backend/tests/evidence/lifting_video.test.js`, 9 tests): Forensics-only (401 without login, 403 for Police/Legal), rejects missing/non-video files and unknown evidence, SECONDARY -> PRIMARY with hash recorded and audit entry, no replacement (409), simultaneous attach race (exactly one wins), compromised evidence refused, explanation present on web and legal evidence lists. Cleans up its own test cases | Yes |
+| A13 | `cd backend && npm run test:network` | **LAN address detection** (`backend/tests/network/lan_address.test.js`, 9 tests): picks Wi-Fi over WSL/Docker adapters, follows a network change, ignores link-local/public/IPv6, offline gives null, explicit override wins | No |
+| A14 | `cd backend && npm run test:documents:unit` | **Document size/format helpers + NUL cleanup** (`backend/tests/documents/document_meta.test.js`, 6 tests): tiny files are 1 KB not 0, format from extension, which records need their size read from storage, NUL/control characters never reach the database | No |
+| A15 | `cd backend && API_BASE=http://127.0.0.1:4000 npm run test:documents` | **Case Files size suite** (`backend/tests/documents/file_size.test.js`, 6 tests): 300-byte upload = 1 KB, rounds up, a record filed without a size is filled from the stored file and saved, missing/no file stays unknown without an error, a file containing NUL bytes uploads (was a 500). Cleans up after itself | Yes |
+
+Test runs clean up the cases they create (`backend/tests/helpers/cleanup.js`), except A5, which leaves `CASE_UT_*` style cases behind.
 
 Expected: A1/A3 clean; A5 all 12 pass. A5 fails every test with "Backend not reachable" if the backend is down — start it first.
 
@@ -185,3 +196,96 @@ AES-256-GCM via `expo-crypto`; stored values look like `enc2:<base64>`. Legacy p
 - [ ] Rows saved before this change (plaintext) still display unchanged
 - [ ] Restart the app: values still decrypt (key persisted in SecureStore)
 - [ ] Release build: if encryption fails the save errors out (no plaintext fallback outside `__DEV__`)
+
+### Offline login after logout
+
+On every successful online login the app stores a salted hash of the password in SecureStore (`src/utils/offlineCredentials.ts`).
+
+- [ ] Log in online once (this stores the credential), then log out
+- [ ] Airplane mode on, log in with the same email/password -> "Offline Mode" prompt, then biometrics + OTP, then Dashboard
+- [ ] Airplane mode on, wrong password -> "Access Denied" (not the "no offline session" message)
+- [ ] Airplane mode on, an email never used online on this device -> message asking to log in online once
+- [ ] Back online, log out and in again -> online login works and refreshes the stored credential
+
+### Offline evidence backlog sync
+
+- [ ] Airplane mode on, capture 3+ evidence photos on one case, then turn it off
+- [ ] All of them reach the PC (evidence list on the web dashboard) within ~2 minutes, without reopening the app
+- [ ] A failed attempt right after reconnect retries automatically (Metro log: repeated `[sync] evidence upload retry failed` then a successful `uploadCaseEvidence <- response`)
+
+### Evidence files in permanent storage
+
+- [ ] After capturing evidence, the local file path contains `/files/evidence_files/` (documentDirectory), not `/cache/`
+- [ ] Clear the app's cache (Android settings > Apps > Expo Go > Storage > Clear cache), then upload a previously queued offline photo -> still uploads
+
+### Login keyboard handling
+
+- [ ] Tap the email field -> the form scrolls/lifts so the field and the field below it are visible above the keyboard
+- [ ] Tap the password field and type -> typed text stays visible; Login button reachable
+- [ ] Phase 3 (OTP) field is also visible above the keyboard
+- [ ] Closing the keyboard returns the form to its centered layout
+
+## Local AI document intelligence (Ollama + pgvector)
+
+Setup: `npm run db:migrate`, restart the backend, Ollama running with `gemma4:e4b` and `nomic-embed-text` pulled. Semantic search additionally needs the pgvector Postgres image (`docker compose up -d postgres` after the image change; see the REINDEX note in `docker-compose.yml`).
+
+### Indexing and OCR
+- [ ] As Registrar (`legal5`), upload a text-based PDF to a court case -> within ~1 minute the document drawer shows "Details found in this document" (AI suggestion — unverified)
+- [ ] Upload a **scanned** PDF / a photo of a printed FIR (JPG/PNG) -> drawer shows "Read from scan"; searching for a phrase from the scan finds the document
+- [ ] Stop Ollama, upload a document -> upload still succeeds immediately; start Ollama -> it is indexed shortly after (stays PENDING meanwhile, does not become FAILED)
+
+### Search and Q&A
+- [ ] (pgvector) Search by meaning with no shared words (e.g. "knife recovered" for a document saying "blade found at the scene") -> document appears
+- [ ] Stop Ollama -> legal search still returns normal full-text results, no error
+- [ ] "Ask about this case" appears on Case Files only when AI is available; answer cites sources `[1]`; clicking a source opens that document
+- [ ] Ask something not in the documents -> "The filed documents do not contain this information."
+- [ ] Ask on case A never cites documents from case B
+
+### Human-in-the-loop and audit
+- [ ] As a non-Registrar the suggestions are read-only (no Confirm button, chips not clickable)
+- [ ] As Registrar, exclude a wrong chip, click Confirm -> badge becomes "Confirmed by Registrar"; reload keeps it
+- [ ] Audit log shows `AI_INDEX_DOC`, `AI_ASK`, `AI_CONFIRM` entries with model name
+- [ ] Evidence hashes / integrity status are unchanged by any AI action
+
+## Lifting video & "why is this secondary"
+
+Setup: restart the backend. Log in to the police/forensics portal. Use evidence that is SECONDARY with no lifting video (all demo evidence is).
+
+- [ ] Evidence Vault card for SECONDARY evidence shows a line such as "Secondary: no lifting video on record" (hover shows the full explanation)
+- [ ] "View Class" -> the paragraph at the top explains why it is secondary (no lifting video; primary needs both a source hash and a lifting video; needs a Section 63 certificate to be approved)
+- [ ] As a **Police** or **Admin** user: no "Attach lifting video" section appears
+- [ ] As **Forensics** (`forensic1`): "Attach lifting video" appears; the button is disabled until a file is chosen
+- [ ] Choose a non-video file (e.g. .txt) -> rejected with a clear message and the evidence stays SECONDARY
+- [ ] Choose a real video -> modal shows "Lifting video attached. This evidence is now PRIMARY.", badge turns green, the lifting-video row shows PRESENT with a "Watch video" link and a hash, the attach section disappears
+- [ ] Reload: the evidence is still PRIMARY; the card no longer shows the "Secondary:" line; "Approve for legal" works without a Section 63 certificate
+- [ ] Audit log has an `ADD_LIFTING_VIDEO` entry by the forensics user (title "Classification SECONDARY -> PRIMARY")
+- [ ] Open the same evidence again as Forensics: no way to attach a second video
+- [ ] Compromised evidence: no attach option
+- [ ] Legal portal -> Evidence -> open an item: a "Why Secondary" / "Why Primary" box explains the classification
+
+## Changing Wi-Fi / IP address
+
+Setup: backend running; phone on the same Wi-Fi as the PC (A13 below covers the detection logic).
+
+- [ ] `npm run test:network` passes (A13)
+- [ ] `curl http://localhost:4000/health` -> `phoneAccess.lanIp` equals the PC's current Wi-Fi IP (`ipconfig`) and `minioEndpoint` is `http://<that IP>:9002`
+- [ ] Switch the PC to another Wi-Fi/hotspot (no config edits). Within a few seconds `/health` shows the **new** IP
+- [ ] Restart Expo with `npx expo start -c`, reload the app on the phone (same new network): login works, cases load
+- [ ] Open an evidence photo/video and a thumbnail on the phone: they load (their links use the new IP:9002)
+- [ ] Capture and upload evidence on the phone: it reaches the PC
+- [ ] `docker compose up -d` after the switch starts MinIO without a "cannot assign requested address" error (it no longer binds to a specific IP)
+
+## start-all.bat
+
+- [ ] With Docker Desktop stopped: prints "Docker is not running" and exits (nothing else is started)
+- [ ] With Docker Desktop running: starts Postgres + MinIO, waits for Postgres healthy
+- [ ] Starts Ollama if it is not already running, pulls `gemma4:e4b` / `nomic-embed-text` only if missing, and warms the model
+- [ ] Runs `npm run db:migrate`, opens separate windows for Backend (4000), Web (5173) and Expo, and reports "Backend is up"
+- [ ] Running it a second time while everything is up does not break anything (Ollama detected as already running)
+
+## Case file sizes (registrar view)
+
+- [ ] Legal portal -> Case Files: every card shows a real size (e.g. `150 KB`, `230 KB`), none show `0 KB`
+- [ ] Upload a very small text file as Registrar: it shows `1 KB`
+- [ ] A record whose file is missing from storage shows `—` (not `0 KB`) and the page still loads
+- [ ] Copied case (merge/port): the copied FIR and witness statements show the same sizes as the originals

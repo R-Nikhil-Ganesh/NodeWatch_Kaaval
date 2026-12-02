@@ -2,21 +2,23 @@ import React from 'react';
 import { 
   KeyboardAvoidingView, 
   Platform, 
-  SafeAreaView, 
   StatusBar, 
   StyleSheet, 
   View, 
   StyleProp,
   ViewStyle 
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS } from '../constants/theme';
 
 interface Props {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
+  /** Set false when the screen handles the keyboard itself (e.g. AuthScreen). */
+  avoidKeyboard?: boolean;
 }
 
-export default function ScreenWrapper({ children, style }: Props) {
+export default function ScreenWrapper({ children, style, avoidKeyboard = true }: Props) {
   const content = (
     <View style={[styles.container, style]}>
       {children}
@@ -26,11 +28,13 @@ export default function ScreenWrapper({ children, style }: Props) {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="light-content" />
-      {Platform.OS === 'web' ? (
+      {Platform.OS === 'web' || !avoidKeyboard ? (
         content
       ) : (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          // 'padding' on both platforms: Android is edge-to-edge in SDK 58, so the
+          // window no longer resizes for the keyboard and 'height' doesn't lift the form.
+          behavior="padding"
           style={styles.keyboardAvoid}
         >
           {content}

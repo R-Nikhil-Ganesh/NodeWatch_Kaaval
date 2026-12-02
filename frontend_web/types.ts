@@ -71,6 +71,16 @@ export interface EvidenceVisibility {
   allowedUserIds: string[];
 }
 
+/** Why evidence is PRIMARY or SECONDARY, as explained by the backend. */
+export interface ClassificationReason {
+  classification: 'PRIMARY' | 'SECONDARY';
+  hasSourceHash: boolean;
+  hasLiftingVideo: boolean;
+  hasSection63: boolean;
+  missing: ('SOURCE_HASH' | 'LIFTING_VIDEO')[];
+  summary: string;
+}
+
 export interface Evidence {
   evidenceId: string;
   caseId: string;
@@ -104,6 +114,8 @@ export interface Evidence {
   sourceHash?: string; // Hash taken at scene
   liftingVideo?: string; // URL/Ref to video of lifting
   liftingVideoHash?: string; // Hash of the lifting video
+  liftingVideoUrl?: string; // Presigned link to watch the lifting video
+  classificationReason?: ClassificationReason;
   section63Certificate?: string; // URL/Ref to certificate issued by forensics
   section63CertId?: string;
   blockchainTxId?: string;

@@ -48,6 +48,8 @@ export const initials = (name: string): string =>
 
 export const formatFileSize = (kbOrMb: number, unit: 'KB' | 'MB'): string => {
   if (unit === 'KB') {
+    // Unknown size (no file, or never recorded) is not "0 KB".
+    if (!kbOrMb || kbOrMb <= 0) return '—';
     return kbOrMb >= 1024 ? `${(kbOrMb / 1024).toFixed(1)} MB` : `${kbOrMb} KB`;
   }
   return `${kbOrMb} MB`;

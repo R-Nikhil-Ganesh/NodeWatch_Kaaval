@@ -7,6 +7,8 @@ import { storageService } from '../../services/storageService.js';
 import { hashingService } from '../../services/hashingService.js';
 import { auditService } from '../../services/auditService.js';
 import { textExtractionService } from '../../services/textExtractionService.js';
+import { aiIndexWorker } from '../../services/aiIndexWorker.js';
+import { kbFromBytes, formatFromKey, needsFileMeta } from '../../services/documentMeta.js';
 import { requireAuth, requireRegistrar } from '../../middleware/auth.js';
 
 const router = express.Router();
@@ -52,6 +54,23 @@ router.get('/', async (req, res) => {
       ${caseId ? 'WHERE d.case_id = $1' : ''}
       ORDER BY d.created_at DESC`;
     const { rows } = caseId ? await query(selectSql, [caseId]) : await query(selectSql);
+
+    // Records copied between cases or filed through the metadata-only endpoint can lack a
+    // size/format (the portal used to show that as "0 KB"). Read them from the stored file
+    // once and save them, so every later load is a plain column read.
+    await Promise.all(rows.filter(needsFileMeta).map(async (d) => {
+      const key = d.file_url.replace('minio://', '');
+      const bytes = await storageService.getFileSize(key);
+      if (bytes == null) return; // file missing from storage: leave unknown, the UI shows "—"
+      const kb = kbFromBytes(bytes);
+      const fmt = d.file_format || formatFromKey(key);
+      if (kb > 0) d.file_size_kb = kb;
+      if (fmt) d.file_format = fmt;
+      await query(
+        `UPDATE case_documents SET file_size_kb = $2, file_format = COALESCE(file_format, $3) WHERE document_id = $1`,
+        [d.document_id, d.file_size_kb ?? null, fmt]
+      ).catch(() => {});
+    }));
 
     // Resolve minio:// file_url values to a short-lived presigned URL so the
     // legal portal can preview/download the real bytes, same as evidenceRoutes.js.
@@ -168,7 +187,7 @@ router.post('/upload', requireAuth, requireRegistrar, upload.single('file'), asy
           documentId, caseId, title || file.originalname, documentType, description || null,
           `minio://${objectKey}`, fileHash, req.auth.userId, req.auth.designation,
           docTypeLabel || null, (ext.replace('.', '').toUpperCase() || 'PDF').slice(0, 10),
-          Math.round(file.size / 1024), JSON.stringify(relatedSections ? JSON.parse(relatedSections) : []),
+          kbFromBytes(file.size), JSON.stringify(relatedSections ? JSON.parse(relatedSections) : []),
           JSON.stringify(linkedEvidenceIds ? JSON.parse(linkedEvidenceIds) : []), contentText,
         ]
       ));
@@ -185,6 +204,10 @@ router.post('/upload', requireAuth, requireRegistrar, upload.single('file'), asy
       source: 'WEB',
       details: { title: rows[0].title, hash: fileHash },
     });
+
+    // OCR, embeddings and entity suggestions run in the background; the filing
+    // itself never waits on (or fails because of) the local model server.
+    aiIndexWorker.enqueue(documentId);
 
     if (documentType === 'CHARGE_SHEET') {
       await query(

@@ -8,9 +8,17 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node test_e2e.js",
-    "test:mobile": "node --test \"tests/**/*.test.js\"",
+    "test:mobile": "node --test tests/mobile_upload.test.js",
     "db:migrate": "node src/db/migrate.cjs",
-    "db:seed": "node src/db/migrate.cjs && node scripts/seed.cjs"
+    "db:seed": "node src/db/migrate.cjs && node scripts/seed.cjs",
+    "test:ai": "node --test tests/ai/ai_pipeline.test.js",
+    "test:ai:api": "node --test tests/ai/ai_api.test.js",
+    "test:ai:full": "node --test tests/ai/ai_semantic.test.js",
+    "test:evidence": "node --test tests/evidence/lifting_video.test.js",
+    "test:evidence:unit": "node --test tests/evidence/classification.test.js",
+    "test:network": "node --test tests/network/lan_address.test.js",
+    "test:documents:unit": "node --test tests/documents/document_meta.test.js",
+    "test:documents": "node --test tests/documents/file_size.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.750.0",

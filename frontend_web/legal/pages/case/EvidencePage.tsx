@@ -192,6 +192,13 @@ export const EvidencePage = () => {
               <Badge tone="neutral">{selected.fileSizeMb} MB</Badge>
             </div>
 
+            {selected.classificationReason && (
+              <div className="rounded-sm border border-line-200 bg-paper-50 p-3">
+                <p className="text-xs font-medium text-ink-500 uppercase tracking-wide mb-1">Why {selected.classification === 'PRIMARY' ? 'Primary' : 'Secondary'}</p>
+                <p className="text-sm text-ink-900 leading-relaxed">{selected.classificationReason}</p>
+              </div>
+            )}
+
             <p className="text-sm text-ink-900 leading-relaxed">{selected.description}</p>
 
             <div className="bg-navy-900 text-navy-100 rounded-sm p-4 space-y-2.5 font-mono text-xs">

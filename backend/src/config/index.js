@@ -24,7 +24,12 @@ export const config = {
 
   storage: {
     endpoint: process.env.MINIO_ENDPOINT || 'http://127.0.0.1:9000',
+    // How phones reach MinIO. Normally leave BOTH unset: the backend detects this
+    // machine's current LAN IP on every request, so changing Wi-Fi needs no edits.
+    // MINIO_PUBLIC_HOST pins an IP/hostname; MINIO_PUBLIC_ENDPOINT pins a full URL.
     publicEndpoint: process.env.MINIO_PUBLIC_ENDPOINT || '',
+    publicHost: process.env.MINIO_PUBLIC_HOST || '',
+    lanPort: parseInt(process.env.MINIO_LAN_PORT || '9002', 10), // docker-compose publishes MinIO here on all interfaces
     region: process.env.MINIO_REGION || 'us-east-1',
     accessKeyId: process.env.MINIO_ROOT_USER || '',
     secretAccessKey: process.env.MINIO_ROOT_PASSWORD || '',
@@ -68,6 +73,27 @@ export const config = {
       },
     },
     endorsementPolicy: process.env.FABRIC_ENDORSEMENT_POLICY || "OutOf(2, 'Org1MSP.peer', 'Org2MSP.peer', 'Org3MSP.peer')",
+  },
+
+  // Local-model document intelligence (Ollama). Everything is optional: when the
+  // service is unreachable, uploads and full-text search keep working unchanged.
+  ai: {
+    enabled: process.env.AI_ENABLED !== 'false',
+    ollamaUrl: process.env.OLLAMA_URL || 'http://127.0.0.1:11434',
+    // One multimodal model does OCR, Q&A and entity extraction, so Ollama never
+    // swaps models between steps (the main source of slowness). Only the tiny
+    // embedding model is separate; it stays resident next to it.
+    llmModel: process.env.LLM_MODEL || 'gemma4:e4b',
+    visionModel: process.env.VISION_MODEL || process.env.LLM_MODEL || 'gemma4:e4b',
+    embedModel: process.env.EMBED_MODEL || 'nomic-embed-text',
+    embedDim: parseInt(process.env.EMBED_DIM || '768', 10), // must match vector(N) in ai_extension.sql
+    // How long Ollama keeps models in memory after a request. Cold-loading is
+    // the slowest part on CPU/small GPUs, so keep them warm.
+    keepAlive: process.env.OLLAMA_KEEP_ALIVE || '30m',
+    requestTimeoutMs: parseInt(process.env.AI_TIMEOUT_MS || '120000', 10),
+    pollIntervalMs: parseInt(process.env.AI_POLL_INTERVAL || '5000', 10),
+    maxAttempts: parseInt(process.env.AI_MAX_ATTEMPTS || '3', 10),
+    ocrMaxPages: parseInt(process.env.AI_OCR_MAX_PAGES || '10', 10),
   },
 
   outbox: {

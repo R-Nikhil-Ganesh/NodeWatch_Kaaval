@@ -196,6 +196,42 @@ export interface CaseFile {
   /** Presigned URL to the real uploaded bytes, if any — older metadata-only
    *  records (filed before real uploads existed) have no attached file. */
   fileUrl?: string;
+  /** Local-AI indexing progress (OCR, search index, suggested details). */
+  aiStatus?: 'NONE' | 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED';
+  /** True when the text was read from a scan by the vision model. */
+  ocrUsed?: boolean;
+  /** AI-suggested details. Suggestions only until a Registrar confirms them. */
+  aiEntities?: AiEntities;
+}
+
+export interface AiEntityLists {
+  persons: string[];
+  dates: string[];
+  sections: string[];
+  firNumbers: string[];
+  evidenceRefs: string[];
+  locations: string[];
+}
+
+export interface AiEntities {
+  status: 'PENDING' | 'CONFIRMED';
+  model?: string;
+  entities: AiEntityLists;
+  confirmedBy?: string;
+  confirmedAt?: string;
+}
+
+export interface AiCitation {
+  ref: number;
+  documentId: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface AiAnswer {
+  answer: string;
+  citations: AiCitation[];
+  model: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +268,8 @@ export interface DigitalEvidence {
   collectedByDesignation: string;
   collectedAt: string; // ISO — when it first became PRIMARY evidence and was hashed
   classification: EvidenceClassification;
+  /** Plain-language explanation of why the evidence is PRIMARY or SECONDARY. */
+  classificationReason?: string;
   sha256Hash: string;
   ledgerTxId: string; // Hyperledger Fabric transaction id (mock)
   ledgerBlockRef: string;

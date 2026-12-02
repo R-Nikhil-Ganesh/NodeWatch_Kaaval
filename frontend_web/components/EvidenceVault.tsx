@@ -331,17 +331,43 @@ const Pinboard = ({ evidence, onView }: { evidence: Evidence[], onView: (e: Evid
 }
 
 const ClassificationDetailModal = ({
-    evidence,
+    evidence: evidenceProp,
     onClose,
     onIssueCertClick,
     canIssueCert,
+    canAttachVideo,
 }: {
     evidence: Evidence;
     onClose: () => void;
     onIssueCertClick: (evidenceId: string) => void;
     canIssueCert: boolean;
+    canAttachVideo: boolean;
 }) => {
+    const { evidence: allEvidence, addLiftingVideo } = useStore();
+    // Read the live record so the modal updates as soon as a lifting video is attached.
+    const evidence = allEvidence.find((e) => e.evidenceId === evidenceProp.evidenceId) ?? evidenceProp;
     const isPrimary = evidence.classification === EvidenceClassification.PRIMARY;
+    const [video, setVideo] = useState<File | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [justAttached, setJustAttached] = useState(false);
+
+    const canAttach = canAttachVideo && !evidence.liftingVideo && evidence.integrityStatus !== IntegrityStatus.COMPROMISED;
+
+    const attach = async () => {
+        if (!video || busy) return;
+        setBusy(true);
+        setError(null);
+        const result = await addLiftingVideo(evidence.evidenceId, video);
+        setBusy(false);
+        if (result.ok) { setVideo(null); setJustAttached(true); } else { setError(result.message || 'Could not attach the video.'); }
+    };
+
+    const reason = evidence.classificationReason;
+    const fallback = isPrimary
+        ? "This evidence meets all requirements to be considered PRIMARY and is admissible in court."
+        : "This evidence is SECONDARY. To be admissible, it requires a Section 63 Certificate from Forensics.";
+
     return (
         <div className="fixed inset-0 bg-navy-950/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4">
             <Card className="w-full max-w-lg" title="Evidence Classification Details">
@@ -353,26 +379,46 @@ const ClassificationDetailModal = ({
                     <Badge color={isPrimary ? 'green' : 'yellow'}>{evidence.classification}</Badge>
                 </div>
 
-                <p className="text-sm text-ink-700 mt-4">
-                    {isPrimary
-                        ? "This evidence meets all requirements to be considered PRIMARY and is admissible in court."
-                        : "This evidence is SECONDARY. To be admissible, it requires a Section 63 Certificate from Forensics."}
+                {justAttached && isPrimary && (
+                    <div className="mt-4 p-3 rounded-sm border bg-status-resolvedBg border-status-resolved/20 text-sm text-navy-900 flex items-center gap-2">
+                        <CheckCircle size={16} className="text-status-resolved shrink-0" />
+                        Lifting video attached. This evidence is now PRIMARY.
+                    </div>
+                )}
+
+                <p className="text-sm text-ink-700 mt-4" data-testid="classification-reason">
+                    {reason?.summary ?? fallback}
                 </p>
 
                 <div className="mt-6 space-y-3">
-                    <div className={`flex items-center justify-between p-3 rounded-sm border ${evidence.sourceHash ? 'bg-status-resolvedBg border-status-resolved/20' : 'bg-status-urgentBg border-status-urgent/20'}`}>
-                        <div className="flex items-center gap-2">
-                            <Hash size={16} className={evidence.sourceHash ? 'text-status-resolved' : 'text-status-urgent'} />
-                            <span className="text-sm font-medium text-navy-900">Source Hash (at lifting)</span>
+                    <div className={`p-3 rounded-sm border ${evidence.sourceHash ? 'bg-status-resolvedBg border-status-resolved/20' : 'bg-status-urgentBg border-status-urgent/20'}`}>
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <Hash size={16} className={evidence.sourceHash ? 'text-status-resolved' : 'text-status-urgent'} />
+                                <span className="text-sm font-medium text-navy-900">Source Hash (at lifting)</span>
+                            </div>
+                            <span className="text-sm font-bold">{evidence.sourceHash ? 'PRESENT' : 'MISSING'}</span>
                         </div>
-                        <span className="text-sm font-bold">{evidence.sourceHash ? 'PRESENT' : 'MISSING'}</span>
+                        {evidence.sourceHash && (
+                            <p className="text-xs text-ink-500 mt-1">Recorded at upload. If no original-device hash was supplied, this is the file's own hash.</p>
+                        )}
                     </div>
-                    <div className={`flex items-center justify-between p-3 rounded-sm border ${evidence.liftingVideo ? 'bg-status-resolvedBg border-status-resolved/20' : 'bg-status-urgentBg border-status-urgent/20'}`}>
-                        <div className="flex items-center gap-2">
-                            <Video size={16} className={evidence.liftingVideo ? 'text-status-resolved' : 'text-status-urgent'} />
-                            <span className="text-sm font-medium text-navy-900">Lifting Video</span>
+                    <div className={`p-3 rounded-sm border ${evidence.liftingVideo ? 'bg-status-resolvedBg border-status-resolved/20' : 'bg-status-urgentBg border-status-urgent/20'}`}>
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <Video size={16} className={evidence.liftingVideo ? 'text-status-resolved' : 'text-status-urgent'} />
+                                <span className="text-sm font-medium text-navy-900">Lifting Video</span>
+                            </div>
+                            <span className="text-sm font-bold">{evidence.liftingVideo ? 'PRESENT' : 'MISSING'}</span>
                         </div>
-                        <span className="text-sm font-bold">{evidence.liftingVideo ? 'PRESENT' : 'MISSING'}</span>
+                        {evidence.liftingVideo && (
+                            <p className="text-xs text-ink-500 mt-1 break-all">
+                                {evidence.liftingVideoUrl && (
+                                    <a href={evidence.liftingVideoUrl} target="_blank" rel="noopener noreferrer" className="text-navy-700 underline mr-2">Watch video</a>
+                                )}
+                                {evidence.liftingVideoHash && <span className="font-mono">SHA-256 {evidence.liftingVideoHash.slice(0, 16)}...</span>}
+                            </p>
+                        )}
                     </div>
                     <div className={`flex items-center justify-between p-3 rounded-sm border ${evidence.section63Certificate ? 'bg-status-resolvedBg border-status-resolved/20' : 'bg-status-pendingBg border-status-pending/20'}`}>
                         <div className="flex items-center gap-2">
@@ -383,10 +429,30 @@ const ClassificationDetailModal = ({
                     </div>
                 </div>
 
+                {canAttach && (
+                    <div className="mt-6 pt-4 border-t border-line-200 space-y-2">
+                        <p className="text-sm font-medium text-navy-900">Attach lifting video</p>
+                        <p className="text-xs text-ink-500">
+                            Upload the unbroken recording of this file being lifted from the original device. With a source hash on record, the evidence becomes PRIMARY. This cannot be replaced afterwards, and the action is audit-logged.
+                        </p>
+                        <input
+                            type="file"
+                            accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi"
+                            onChange={(e) => { setVideo(e.target.files?.[0] ?? null); setError(null); }}
+                            className="block w-full text-xs text-ink-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-sm file:border file:border-line-300 file:bg-white file:text-navy-900"
+                            aria-label="Lifting video file"
+                        />
+                        {error && <p className="text-xs text-status-urgent">{error}</p>}
+                        <Button className="w-full" onClick={attach} disabled={!video || busy}>
+                            {busy ? <><Loader2 size={14} className="animate-spin" /> Uploading...</> : <><Upload size={14} /> Attach video &amp; reclassify</>}
+                        </Button>
+                    </div>
+                )}
+
                 {canIssueCert && !isPrimary && !evidence.section63Certificate && (
                     <div className="mt-6 pt-4 border-t border-line-200">
-                        <p className="text-xs text-center text-ink-500 mb-2">As a Forensics officer, you can issue a certificate for this evidence.</p>
-                        <Button className="w-full" onClick={() => onIssueCertClick(evidence.evidenceId)}>
+                        <p className="text-xs text-center text-ink-500 mb-2">As a Forensics officer, you can also issue a Section 63 certificate for this evidence.</p>
+                        <Button className="w-full" variant="secondary" onClick={() => onIssueCertClick(evidence.evidenceId)}>
                             Issue Certificate
                         </Button>
                     </div>
@@ -1291,6 +1357,11 @@ export const EvidenceVault = () => {
                                 </div>
                                 <div className="flex-1 space-y-2 text-sm text-ink-700">
                                     <div className="flex justify-between"><span className="text-ink-300">Class:</span><Badge color={ev.classification === EvidenceClassification.PRIMARY ? 'green' : 'yellow'}>{ev.classification}</Badge></div>
+                                    {ev.classification === EvidenceClassification.SECONDARY && ev.classificationReason && (
+                                        <p className="text-xs text-ink-500 -mt-1" title={ev.classificationReason.summary}>
+                                            {ev.classificationReason.missing.includes('LIFTING_VIDEO') ? 'Secondary: no lifting video on record' : ev.classificationReason.missing.includes('SOURCE_HASH') ? 'Secondary: no source hash on record' : 'Secondary: classified at upload'}
+                                        </p>
+                                    )}
                                     <div className="flex justify-between"><span className="text-ink-300">Type:</span><span>{ev.type}</span></div>
                                     <div className="flex justify-between"><span className="text-ink-300">Legal Status:</span><span className={ev.approvedForLegal ? "text-status-resolved" : "text-ink-500"}>{ev.approvedForLegal ? "Approved" : "Restricted"}</span></div>
                                 </div>
@@ -1340,7 +1411,7 @@ export const EvidenceVault = () => {
                 </div>
             )}
 
-            {classDetailEvidence && <ClassificationDetailModal evidence={classDetailEvidence} onClose={() => setClassDetailEvidence(null)} onIssueCertClick={handleOpenCertModal} canIssueCert={currentUser?.role === UserRole.FORENSICS} />}
+            {classDetailEvidence && <ClassificationDetailModal evidence={classDetailEvidence} onClose={() => setClassDetailEvidence(null)} onIssueCertClick={handleOpenCertModal} canIssueCert={currentUser?.role === UserRole.FORENSICS} canAttachVideo={currentUser?.role === UserRole.FORENSICS} />}
 
             {certModalOpen && (
                 <div className="fixed inset-0 bg-navy-950/40 backdrop-blur-[1px] flex items-center justify-center z-50 p-4">

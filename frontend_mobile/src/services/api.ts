@@ -1,6 +1,7 @@
 // src/services/api.ts
 import axios, { AxiosInstance } from 'axios';
 import * as FileSystem from 'expo-file-system/legacy';
+import { File as FsFile } from 'expo-file-system';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { Evidence, Case } from '../types';
@@ -163,11 +164,10 @@ class ApiService {
       const safeUri = fileUri.startsWith('file://') ? fileUri : `file://${fileUri}`;
       const mime = MIME_BY_EXT[uriExt] || 'image/jpeg';
 
-      form.append('file', {
-        uri: safeUri,
-        name: fileName,
-        type: mime,
-      } as any);
+      // RN 0.88 / Expo SDK 58 no longer accept the `{ uri, name, type }` object
+      // in FormData ("Unsupported FormDataPart implementation"). expo-file-system's
+      // File is a Blob backed by the file on disk, which fetch streams natively.
+      form.append('file', new FsFile(safeUri) as unknown as Blob, fileName);
 
       if (opts.name) form.append('name', opts.name);
       if (opts.type) form.append('type', opts.type);

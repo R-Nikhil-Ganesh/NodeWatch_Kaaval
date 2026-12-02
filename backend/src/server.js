@@ -3,9 +3,11 @@ import express from 'express';
 import cors from 'cors';
 import { config } from './config/index.js';
 import { query } from './db/index.js';
-import { storageService } from './services/storageService.js';
+import { storageService, resolvePublicEndpoint } from './services/storageService.js';
+import { pickLanIp } from './services/lanAddress.js';
 import { fabricGatewayService } from './services/fabricGatewayService.js';
 import { outboxWorker } from './services/outboxWorker.js';
+import { aiIndexWorker } from './services/aiIndexWorker.js';
 
 // Mobile Route Imports
 import mobileAuthRoutes from './routes/mobile/authRoutes.js';
@@ -27,6 +29,7 @@ import investigationRoutes from './routes/web/investigationRoutes.js';
 // Legal Route Imports
 import legalCaseRoutes from './routes/legal/caseRoutes.js';
 import legalSearchRoutes from './routes/legal/searchRoutes.js';
+import legalAiRoutes from './routes/legal/aiRoutes.js';
 
 const app = express();
 
@@ -96,6 +99,7 @@ app.use('/api/legal/evidence', webSection63Routes);
 app.use('/api/legal/documents', webDocumentRoutes);
 app.use('/api/legal/audit/logs', webAuditRoutes);
 app.use('/api/legal/search', legalSearchRoutes);
+app.use('/api/legal/ai', legalAiRoutes);
 
 // ---------------------------------------------------------------------------
 // 4. COMPATIBILITY ALIASES (Direct /api/* fallback for existing frontend)
@@ -125,6 +129,8 @@ app.get('/health', async (req, res) => {
       service: 'Kaaval Unified Modular Backend',
       database: 'connected',
       minio: minioAlive ? 'connected' : 'reachable',
+      // What phones are told to use right now (changes by itself when the network does).
+      phoneAccess: { lanIp: pickLanIp(), apiPort: config.port, minioEndpoint: resolvePublicEndpoint() || null },
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
@@ -190,4 +196,8 @@ app.listen(config.port, () => {
 
   // Start the background Transactional Outbox Worker
   outboxWorker.start();
+
+  // Start the local-model document indexer (no-op if AI_ENABLED=false; jobs
+  // simply wait in the queue while Ollama is down).
+  aiIndexWorker.start();
 });
